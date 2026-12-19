@@ -13,7 +13,7 @@
 # 先确保你已执行过一次官方 codex login（生成 ~/.codex/auth.json）
 codex-pure serve \
   --auth-source native-oauth \
-  --model gpt-5.4 \
+  --model gpt-5.6-terra \
   --effort high \
   --port 18080
 ```
@@ -25,7 +25,7 @@ codex-pure serve \
   --auth-source relay \
   --keys-file keys.txt \
   --base-url https://你的中转站接口地址/v1 \
-  --model gpt-5.4 \
+  --model gpt-5.6-terra \
   --effort high \
   --port 18080
 ```
@@ -50,7 +50,7 @@ codex-pure serve \
    - **API Provider**：选择 `OpenAI Compatible`
    - **Base URL**：填 `http://127.0.0.1:18080/v1`
    - **API Key**：填任意非空字符（如 `local`；若启动时设了 `--bridge-api-key`，则填该密码）
-   - **Model ID**：填你上游支持的模型名（如 `gpt-5.4`、`gpt-6.1-sol` 等）
+   - **Model ID**：填你上游支持的模型名（如 `gpt-5.6-terra`、`gpt-6.1-sol` 等）
 2. 保存即可直接使用！包括文件读写、终端命令执行等 Agent 工具调用（`tools` / `tool_calls`）均由 `codex-pure` 自动无损桥接。
 
 ---
@@ -65,7 +65,7 @@ codex-pure serve \
 codex-pure serve \
   --keys-file keys.txt \
   --base-url https://你的中转站接口地址/v1 \
-  --model gpt-5.4 \
+  --model gpt-5.6-terra \
   --effort high \
   --port 18080 \
   --bridge-api-key my-strong-secret-key-2026
@@ -80,7 +80,7 @@ cloudflared tunnel --url http://127.0.0.1:18080
 > **防断流黑科技**：Cloudflare 隧道默认有 **100 秒无响应强制断开（524 Timeout）** 限制。高推理档位（`effort=high/max`）深度思考往往超过 100 秒；`codex-pure` 已专门内置 **即时首包响应 + 每 5 秒自动发送 `: keep-alive` SSE 心跳帧**，即使模型连续思考 15 分钟，Cloudflare 隧道与 Cursor 也**绝不断流**！
 
 ### 3. 在 Cursor Settings -> Models 中填入
-1. 添加自定义模型名（如 `gpt-5.4`）；
+1. 添加自定义模型名（如 `gpt-5.6-terra`）；
 2. **OpenAI API Key**：填入刚才设置的 `my-strong-secret-key-2026`；
 3. 打开 **Override OpenAI Base URL**：填入 `https://xxxx-xxxx.trycloudflare.com/v1`（注意末尾带 `/v1`），点击 **Verify** 即可通过！
 
@@ -99,7 +99,7 @@ client = OpenAI(
 
 # 普通对话、流式输出、Structured Outputs (json_schema) 与 Function Tool Calling 全部原生可用！
 resp = client.chat.completions.create(
-    model="gpt-5.4",
+    model="gpt-5.6-terra",
     messages=[{"role": "user", "content": "Hello from purified Codex!"}],
     stream=True,
 )

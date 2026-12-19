@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """codex-pure core engine: Purify Codex CLI & Claude Code CLI channels into a zero-pollution native API.
 
-Eliminates all 8 hidden contamination vectors in CLI-bound LLM channels (~8,000-15,000+ polluted tokens -> 0)
+Eliminates all 9 hidden contamination vectors in CLI-bound LLM channels (~8,000-15,000+ polluted tokens -> 0)
 (vector 8: built-in model-catalog metadata such as `apply_patch_tool_type`, neutralized via a per-lane `model_catalog_json`):
   1. Built-in Agent base system prompt -> replaced 100% via `model_instructions_file` (or `--system-prompt`)
   2. Extra permissions / apps / collaboration / <environment_context> blocks -> disabled
@@ -47,7 +47,7 @@ DEFAULT_INSTALL_HOME = Path.home() / ".codex-pure"
 VERSION_CACHE_FILE = DEFAULT_INSTALL_HOME / ".version_cache.json"
 KEY_LOCK_DIR = DEFAULT_INSTALL_HOME / "locks"
 
-DEFAULT_MODEL = "gpt-5.4"
+DEFAULT_MODEL = "gpt-5.6-terra"
 DEFAULT_EFFORT = "high"
 DEFAULT_EMPTY_SYSTEM_FALLBACK = "\u200b"
 
@@ -753,7 +753,7 @@ class CodexPureClient:
         keys_file: str | Path | None = None,
         keys: Sequence[str] | None = None,
         native_auth_path: str | Path | None = None,
-        oauth_lanes: int = 2,
+        oauth_lanes: int = 1,
         model: str = DEFAULT_MODEL,
         reasoning_effort: str = DEFAULT_EFFORT,
         base_url: str | None = None,
@@ -927,6 +927,20 @@ class CodexPureClient:
         except OSError:
             return bin_path_str
 
+    @staticmethod
+    def _resolve_npm_shim(found: str) -> str:
+        """On Windows, npm installs `codex.cmd` (a shell shim). Resolve it to the real vendored `codex.exe`
+        so subprocess stdin/args are not mangled by cmd.exe quoting rules."""
+        p = Path(found)
+        if sys.platform != "win32" or p.suffix.lower() not in (".cmd", ".bat", ".ps1", ""):
+            return found
+        pkg_dir = p.parent / "node_modules" / "@openai" / "codex"
+        if pkg_dir.is_dir():
+            cands = sorted(pkg_dir.rglob("codex.exe"), key=lambda x: len(x.parts))
+            if cands:
+                return str(cands[0])
+        return found
+
     @classmethod
     def _resolve_cli_bin(cls, explicit: str | Path | None, backend: str = "codex") -> str:
         if explicit is not None:
@@ -946,7 +960,7 @@ class CodexPureClient:
             return cls._stage_to_fast_local_disk(str(inst))
         found = shutil.which("codex")
         if found:
-            return cls._stage_to_fast_local_disk(found)
+            return cls._stage_to_fast_local_disk(cls._resolve_npm_shim(found))
         raise CodexConfigError("Codex CLI not found. Run `codex-pure install` (or `npm i -g @openai/codex`).")
 
     def lane_home(self, lane_id: int) -> Path:
@@ -1059,6 +1073,7 @@ class CodexPureClient:
             f"include_instructions = false\n"
             f"\n"
             f"[features]\n"
+            f"apps = false\n"
             f"shell_tool = false\n"
             f"unified_exec = false\n"
             f"plugins = false\n"
@@ -1179,7 +1194,12 @@ class CodexPureClient:
                 item = ev["item"]
                 if item.get("type") == "agent_message" and "text" in item:
                     has_agent_msg = True
-                    last_agent_text = str(item["text"])
+                    msg_text = str(item["text"])
+                    # A turn can contain several agent messages. If the model emitted a bridged tool-call block,
+                    # keep that message: anything it wrote after "calling" the tool is speculation about a result
+                    # it never received, and the downstream agent (Cursor/Cline) must execute the call itself.
+                    if last_agent_text is None or TOOL_CALL_OPEN not in last_agent_text:
+                        last_agent_text = msg_text
                 elif item.get("type") == "error" and item.get("message"):
                     msg = str(item["message"])
                     if "fallback metadata" not in msg.lower():
@@ -2490,7 +2510,7 @@ def install_locked_codex_01491(install_home: Path = DEFAULT_INSTALL_HOME) -> Pat
         safe_unlink(tmp_p)
 
 
-def cmd_audit_payload(model: str, effort: str, cli_mode: str, cli_bin: str | None = None) -> int:
+def cmd_audit_payload(model: str, effort: str, cli_mode: str, cli_bin: str | None = None, auth_source: str = "relay") -> int:
     """Spin up a local 127.0.0.1 HTTP interceptor and mathematically verify 16 zero-pollution invariants on wire."""
     captured: list[dict[str, Any]] = []
     got_request = threading.Event()
@@ -2539,10 +2559,13 @@ def cmd_audit_payload(model: str, effort: str, cli_mode: str, cli_bin: str | Non
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
+    # `native-oauth` audits use your real ChatGPT login so account-only injections (e.g. the `codex_apps`
+    # connector MCP server) are exercised. The bearer token only ever reaches the 127.0.0.1 interceptor.
+    use_native = auth_source == "native-oauth"
     dummy_client = CodexPureClient(
         backend="codex",
-        auth_source="relay",
-        keys=["sk-auditdummykey000000000000000000000000000000"],
+        auth_source="native-oauth" if use_native else "relay",
+        keys=None if use_native else ["audit-placeholder-not-a-real-key"],
         model=model,
         reasoning_effort=effort,
         base_url=f"http://127.0.0.1:{port}/v1",
@@ -2636,7 +2659,7 @@ def _build_common_parser(with_defaults: bool) -> argparse.ArgumentParser:
     c.add_argument("--auth-source", choices=["auto", "relay", "native-oauth", "openai-key"], default=d("auto"), help="Credential source (default: auto)")
     c.add_argument("--keys-file", type=Path, default=d(None), help="Path to keys file (one key per line)")
     c.add_argument("--api-key", default=d(None), help="Single API key (or set CODEX_PURE_API_KEYS)")
-    c.add_argument("--oauth-lanes", type=int, default=d(2), help="Max concurrent lanes in native-oauth mode (default: 2)")
+    c.add_argument("--oauth-lanes", type=int, default=d(1), help="Concurrent lanes in native-oauth mode (default: 1; >1 risks refresh-token rotation races)")
     c.add_argument("--model", default=d(os.environ.get("CODEX_PURE_MODEL", DEFAULT_MODEL)), help=f"Model ID (default: {DEFAULT_MODEL})")
     c.add_argument("--effort", default=d(os.environ.get("CODEX_PURE_EFFORT", DEFAULT_EFFORT)), help=f"Reasoning effort (default: {DEFAULT_EFFORT})")
     c.add_argument("--base-url", default=d(os.environ.get("CODEX_PURE_BASE_URL", "")), help="Upstream relay base URL (e.g. https://your-relay.example/v1)")
@@ -2718,7 +2741,7 @@ def main() -> int:
         return 0
 
     if args.subcmd == "audit-payload":
-        return cmd_audit_payload(args.model, args.effort, args.cli_mode, cli_bin=args.cli_bin)
+        return cmd_audit_payload(args.model, args.effort, args.cli_mode, cli_bin=args.cli_bin, auth_source=args.auth_source)
 
     client = _client_from_args(args)
     try:

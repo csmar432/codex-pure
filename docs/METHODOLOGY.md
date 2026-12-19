@@ -19,9 +19,9 @@ However, coding-agent CLIs are **not** raw completion endpoints. Out of the box,
 
 ---
 
-## 2. Anatomy of the 8 Contamination Vectors in Codex CLI
+## 2. Anatomy of the 9 Contamination Vectors in Codex CLI
 
-Through binary inspection and local loopback wire capture on `codex-cli` (`0.149.1` locked baseline & `0.160+`), `codex-pure` eliminates all 8 hidden vectors:
+Through binary inspection and local loopback wire capture on `codex-cli` (`0.149.1` locked baseline & `0.160+`), `codex-pure` eliminates all 9 hidden vectors:
 
 1. **Built-in Agent Base Instructions (~6,000 tokens)**:
    - *Fix*: Override completely via `model_instructions_file = "/abs/posix/path/instructions.txt"`.
@@ -44,6 +44,11 @@ Through binary inspection and local loopback wire capture on `codex-cli` (`0.149
 8. **Built-in Model Catalog Metadata (not controllable from `config.toml`!)**:
    - *Trap*: Codex embeds a `models.json` catalog. When the requested slug matches a built-in entry (e.g. `gpt-5.4`, `gpt-5.6-sol`), per-model metadata is applied with **no config.toml switch**: `apply_patch_tool_type: "freeform"` silently injects a Lark-grammar `apply_patch` custom tool even with every `[features]` flag off (wire capture: `tools_count = 1`), plus a second `instructions_template` persona, `tool_mode: "code_mode_only"`, and `default_verbosity: "low"`. Custom relay slugs (not in the catalog) fall back to different metadata, so the same config behaves differently per model name.
    - *Fix*: Write a per-lane neutral `pure_catalog.json` and point `model_catalog_json` at it: one entry for the active slug with `apply_patch_tool_type = null`, `tool_mode = null`, `support_verbosity = false`, `model_messages = null`, all `include_*_usage_instructions = false`, text-only modalities, and `base_instructions` byte-identical to `instructions.txt`. Verified on wire for both built-in and custom slugs.
+
+9. **Account-login-only ChatGPT connectors (`codex_apps` MCP server)**:
+   - *Trap*: With a ChatGPT account login (`codex login`, `auth_mode = chatgpt`), Codex auto-mounts its built-in `codex_apps` MCP server, attaching every connector on the account (GitHub, automations, sites, video understanding, …) plus 3 MCP resource tools. Measured: **13 tools, ~256 KB of JSON**, and a two-line request billed **41,336** input tokens. This **only appears with account login**, so API-key or relay testing shows `tools: []` after the other 8 fixes and looks clean.
+   - *Fix*: Add `apps = false` under `[features]` in `config.toml` (accepted by `0.149.1` and `0.154` under `--strict-config`). The same request then bills **30** input tokens.
+   - *Verify*: `codex-pure audit-payload --auth-source native-oauth` uses your real login but routes the request to a `127.0.0.1` interceptor, so credentials stay local and no quota is used.
 
 ---
 

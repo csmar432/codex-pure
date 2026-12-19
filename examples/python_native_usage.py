@@ -7,12 +7,12 @@ from codex_pure import CodexPureClient
 
 def main() -> None:
     # Mode A: Official Codex ChatGPT Plus/Pro/Team login (`~/.codex/auth.json` from `codex login`):
-    # client = CodexPureClient(auth_source="native-oauth", model="gpt-5.4", reasoning_effort="high")
+    # client = CodexPureClient(auth_source="native-oauth", model="gpt-5.6-terra", reasoning_effort="high")
 
     # Mode B: Any Codex relay channel with 1..N keys in `keys.txt`:
     client = CodexPureClient(
         auth_source="auto",
-        model="gpt-5.4",
+        model="gpt-5.6-terra",
         reasoning_effort="high",
     )
 

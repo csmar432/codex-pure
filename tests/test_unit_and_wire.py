@@ -33,7 +33,7 @@ class _FakeClient:
     model = "gpt-5.4"
     reasoning_effort = "high"
     version_str = "codex-cli 0.149.1-test"
-    keys = ["sk-testsecretkey1234567890abcdef123456"]
+    keys = ["test-placeholder-not-a-real-key"]
 
     def __init__(self, delay_s: float = 0.0, reply_text: str = '{"ok": 1}') -> None:
         self.delay_s = delay_s
@@ -138,6 +138,27 @@ class TestCodexPureCore(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["function"]["name"], "read_file")
         self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"path": "util.py"})
+
+    def test_multi_message_turn_keeps_tool_call_block(self) -> None:
+        """Codex may emit a tool-call message and then keep talking in the same turn; keep the tool call."""
+        from codex_pure.core import CodexPureClient
+
+        block = f'{TOOL_CALL_OPEN}\n[{{"name":"read_file","arguments":{{"path":"src/app.py"}}}}]\n{TOOL_CALL_CLOSE}'
+        events = "\n".join([
+            json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": block}}),
+            json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "The tool returned nothing."}}),
+            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}),
+        ])
+        _usage, errors, has_msg, text = CodexPureClient._parse_codex_json_events(events)
+        self.assertTrue(has_msg)
+        self.assertEqual(errors, [])
+        self.assertEqual(text, block)
+
+        plain = "\n".join([
+            json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "first"}}),
+            json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "final answer"}}),
+        ])
+        self.assertEqual(CodexPureClient._parse_codex_json_events(plain)[3], "final answer")
 
     def test_http_bridge_sse_keepalive_and_tool_calls(self) -> None:
         fake_tool_reply = f'{TOOL_CALL_OPEN}\n[{{"name": "search", "arguments": {{"q": "codex"}}}}]\n{TOOL_CALL_CLOSE}'

@@ -1,4 +1,4 @@
-# CLI 绑定大模型渠道的 8 大隐式污染源解剖与原生 API 净化方法论
+# CLI 绑定大模型渠道的 9 类隐式注入解剖与原生 API 净化方法论
 
 > **适用范围**：官方 Codex CLI（ChatGPT Plus/Pro/Team 订阅额度）、各类中转站 `Codex` 专用分组、官方 Claude Code CLI 与 `CC` 专用分组，以及其他绑定特定编程 Agent CLI 的大模型渠道。
 
@@ -21,7 +21,7 @@
 
 ---
 
-## 二、8 大隐式污染源全解剖与 Codex CLI 逐层手术方案
+## 二、9 类隐式注入全解剖与 Codex CLI 逐层手术方案
 
 通过对 `codex-cli` 二进制（含 `0.149.1` 稳定基线与 `0.160+` 新版）源码结构与本地回环抓包的逐项取证，污染源共有 **7 层**，缺一不可：
 
@@ -88,7 +88,7 @@
 
 ---
 
-### 第 8 层：内置模型目录（`models.json`）的逐模型硬编码元数据（`config.toml` 无法关闭！）
+### 第 9 层：内置模型目录（`models.json`）的逐模型硬编码元数据（`config.toml` 无法关闭！）
 - **污染机制**：Codex CLI 二进制内嵌一份模型目录。当请求的模型名**命中内置条目**（如 `gpt-5.4`、`gpt-5.6-sol`）时，CLI 会应用该条目的逐模型元数据，而这些字段在 `config.toml` 中**没有任何开关**：
   - `apply_patch_tool_type: "freeform"`：即使关掉全部 `[features]`，仍会静默注入一个带 Lark 语法定义的 **`apply_patch` 自定义工具**（抓包实测 `tools_count = 1`）；
   - `model_messages.instructions_template`：第二套内置编程 Agent 人设模板；
@@ -96,11 +96,17 @@
   模型名**不在**内置目录时（如中转站自定义的 `gpt-6.1-sol`）则走回退元数据。同一份配置换个模型名，表现就不一样，这是最隐蔽的一类污染。
 - **净化方案**：每路隔离目录写入一份**纯净目录** `pure_catalog.json`，并在 `config.toml` 设置 `model_catalog_json = "/绝对路径/pure_catalog.json"`。目录里只放当前模型名的一个中性条目：`apply_patch_tool_type = null`、`tool_mode = null`、`support_verbosity = false`、`model_messages = null`、`include_*_usage_instructions = false`、`input_modalities = ["text"]`，且 `base_instructions` 与 `instructions.txt` 逐字节一致。抓包验证：内置和自定义模型名下都是 `tools: []`，也没有 `text.verbosity`。
 
+### 第 9 层：账号登录专属的 ChatGPT 连接器（`codex_apps` MCP 服务器）
+- **污染机制**：用 ChatGPT 账号登录（`codex login`，`auth_mode = chatgpt`）时，Codex 会自动挂载内置的 `codex_apps` MCP 服务器，把账号里的连接器（GitHub、自动化、站点、视频理解等）和 3 个 MCP 资源工具全部塞进 `tools`。实测：**13 个工具、约 256 KB JSON**，一个两行的请求计费 **41,336** 个输入 token。
+  这一层**只在账号登录时出现**。用 API key 或中转站测试，上面 9 层全关之后看起来已经是 `tools: []`，于是很容易以为已经干净了。
+- **净化方案**：在 `config.toml` 的 `[features]` 中加 `apps = false`。实测 `0.149.1` 和 `0.154` 均接受该字段（`--strict-config` 下不报错）。加上之后同一请求计费降到 **30** 个输入 token。
+- **验证方法**：`codex-pure audit-payload --auth-source native-oauth`。它用你的真实登录态，但把请求指向本机 `127.0.0.1` 的拦截器，所以凭证不出本机，也不消耗额度。
+
 ---
 
 ## 三、跨 CLI 渠道通用净化范式扩展（Claude Code CLI / 其他 Agent CLI）
 
-同一套“8 层污染归零”思想可直接推广至其他绑定 CLI 的渠道：
+同一套“9 层污染归零”思想可直接推广至其他绑定 CLI 的渠道：
 
 ### 1. Claude Code CLI（官方订阅或中转 `CC` 分组）净化配方
 Claude Code 默认会注入 ~14,000 tokens 的工程规范、自动扫描 `CLAUDE.md`、加载用户全局 `~/.claude/settings.json` 与 MCP 工具以及自动记忆。将其还原为纯净原生 API 的最小命令组合为（已集成于 `codex-pure --backend claude`）：

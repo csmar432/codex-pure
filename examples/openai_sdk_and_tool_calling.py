@@ -9,7 +9,7 @@ import urllib.request
 def demo_tool_calling_http(port: int = 18080) -> None:
     """Demonstrates standard OpenAI `tools` -> `tool_calls` bridging for Cursor / Cline / LangChain Agents."""
     payload = {
-        "model": "gpt-5.4",
+        "model": "gpt-5.6-terra",
         "messages": [
             {"role": "user", "content": "What is the current weather in Tokyo?"},
         ],

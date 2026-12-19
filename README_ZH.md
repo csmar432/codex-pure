@@ -1,124 +1,138 @@
-# codex-pure（中文文档）
+# codex-pure：把你 Codex 账号里的额度，干净地接进 Cursor / Cline / 任何 OpenAI 兼容工具
 
-<p align="center">
-  <b>将官方 Codex 订阅、各类中转 <code>Codex / CC</code> 专用分组彻底净化为 100% 零污染的原生 OpenAI API</b><br/>
-  <i>一键剥离 12,000+ tokens 隐藏内置提示词、工具集与 <code>$skill</code> 穿透泄漏 —— 无损接入 Cursor、Cline、Roo Code、各类 Agent 与科研评测。</i>
-</p>
+[English](./README.md) · [原理白皮书](./docs/METHODOLOGY_ZH.md) · [Cursor / Agent 接入细节](./docs/CURSOR_AND_AGENTS_ZH.md)
 
-<p align="center">
-  <a href="./README.md"><b>English</b></a> •
-  <a href="./README_ZH.md"><b>简体中文</b></a> •
-  <a href="./docs/METHODOLOGY_ZH.md"><b>8 层净化技术白皮书</b></a> •
-  <a href="./docs/CURSOR_AND_AGENTS_ZH.md"><b>Cursor 与 Agent 接入指南</b></a>
-</p>
+这是一个**教程 + 一个零依赖的小工具**。解决一个很多人遇到但没意识到的问题：
 
----
+> 你有 ChatGPT Plus / Pro / Team 订阅，Codex CLI 里有额度。你想把这份额度拿到 Cursor、Cline、Roo Code、LangChain 里用。
+> 网上的做法基本是“用子进程包一层 `codex exec`，转成 OpenAI 接口”。**这样做能用，但每次请求都会被 Codex 偷偷塞进几万 token 的东西。**
 
-## 一、痛点：为什么原生 Codex 或中转 `Codex / CC` 分组直接用会严重污染与“降智”？
+## 一、到底塞了什么？（实测）
 
-无论是 **OpenAI 官方 Codex CLI**（ChatGPT Plus / Pro / Team 订阅登录），还是市面上绝大多数第三方中转站的 **`Codex分组` / `CC分组`**，都在网关层强制绑定了 CLI 客户端指纹（校验 `/v1/responses` SSE 协议与专属元数据头，禁止第三方 SDK 直连）。
+同一个两行提示词（`system` 一句话，`user` 是 `{"ping":1}`），用自己的 Codex 账号登录态调用：
 
-很多人直接用子进程包一层 `codex exec` 或使用市面上的简易 CLI 转 API 工具，却忽略了一个致命事实：**默认状态下的 Codex CLI 是一个重型终端编程 Agent，绝不是干净的原生 API！** 每次请求它都会在后台静默塞入 **8,000～15,000+ tokens** 的隐藏内容：
+| | 直接包一层 `codex exec` | 用 codex-pure |
+| :--- | ---: | ---: |
+| 上游实际计费的输入 token | **41,336** | **30** |
+| 请求里附带的工具 | 13 个（ChatGPT 连接器 / MCP），约 256 KB | 0 个 |
+| 系统提示词 | Codex 内置的编程 Agent 人设 | 你自己写的，一字不差 |
 
-| 实测维度（本地回环抓包 + 上游消费账单核验） | 未净化的 `codex exec` / 普通 CLI 转 API 工具 | `codex-pure`（8 层物理剥离与隔离） |
-| :--- | :--- | :--- |
-| **单次真实计费输入 Token**（12 字 system + `{"ping":1}`） | **`~10,500 – 15,200 tokens`**（巨额隐形损耗） | **`30 tokens`**（100% 纯净原始负载） |
-| **内置编程助手主系统提示词**（~6,000 词） | 强行注入（要求使用 `apply_patch`、`shell`、写计划） | **`0 字节`**（逐字节等于你的 `system`，无系统词时用零宽字符 `\u200b`） |
-| **内置工具集 Schema**（`shell`、`update_plan` 等） | 注入 10+ 个重型工具 JSON Schema | **`tools: []`**（发包报文严格为空数组） |
-| **宿主机环境目录树 `<environment_context>`** | 泄露本机操作系统、当前路径、Shell 与目录结构 | **`0 字节`** |
-| **`AGENTS.md` 与 `codex-model-catalog.json`** | 在 `input[0]` 偷偷插入隐藏指令，或覆盖 100KB 官方提示词 | **`0 字节`**（`project_doc_max_bytes = 0` 硬熔断） |
-| **数学/LaTeX 公式 `$skill$` 穿透泄漏** | 文本含 `$share$`、`$loop$` 时静默注入宿主机 **50KB** 技能文件！ | **`0 字节`**（子进程独立隔离 `HOME` / `USERPROFILE`） |
-| **内置模型目录（`gpt-5.4`、`gpt-5.6-*` 等）** | 注入 `apply_patch` 语法工具、第二套人设与 `verbosity: low`（`config.toml` 无开关可关） | **每路 `model_catalog_json` 纯净目录覆盖归零** |
-| **宿主机 `IGNORE_USER_CONFIG=1` 环境变量陷阱** | 静默跳过整个 `config.toml`，上万 Token 官方提示词重新裸奔！ | **全量环境变量清洗 + 回环抓包验证** |
-| **接入 Cursor / Cline / Roo Code 表现** | **双重 Agent 大脑冲突**（两套矛盾提示词与工具打架，严重降智） | **100% 原厂纯净大脑** + 标准 OpenAI `tool_calls` 无损桥接 |
+多出来的东西主要有：
+1. **ChatGPT 连接器（`codex_apps`）**：用账号登录时，Codex 会自动挂上 GitHub、自动化、站点等连接器工具。**只有账号登录才会出现**，用 API key 或中转站测试时看不到，所以很容易漏掉。
+2. **内置编程 Agent 提示词和工具**：`apply_patch`、`shell`、`update_plan`、“你是 Codex，一个编程 Agent……”。
+3. **本机环境信息**：操作系统、当前目录、目录树、`AGENTS.md`，甚至你提示词里出现 `$share$` 这类字样时，会把本机 `~/.agents/skills` 里的同名技能文件整个塞进去。
+
+后果：
+- **接 Cursor 时**：Cursor 自己有一套提示词和工具，底下的 Codex 又加一套，两套互相冲突。模型会输出 Cursor 不认识的补丁格式，不调用 Cursor 的工具，表现像“降智”。
+- **额度**：每次请求白白多烧几万 token，你的 Codex 用量上限会被更快用完。
+
+codex-pure 把这些全部关掉（共 9 类，见[白皮书](./docs/METHODOLOGY_ZH.md)），并且自带一个**本机抓包自检**，你可以自己验证发出去的请求是干净的，不用信我。
 
 ---
 
-## 二、核心特性
+## 二、5 分钟上手：自己的 Codex 账号 → Cursor / Cline
 
-1. **全渠道通吃（不绑定任何特定中转商）**：
-   - **官方原生 Codex OAuth（`--auth-source native-oauth`）**：直接复用 `codex login` 生成的 `~/.codex/auth.json`（ChatGPT Plus/Pro/Team 额度），自动回写刷新后的 OAuth 令牌；
-   - **任意第三方 `Codex` 中转渠道（`--auth-source relay`）**：支持任意兼容 `/v1/responses` 的中转站，支持 `keys.txt` **1～N 把多密钥并发池**、单钥 `429/403` 自动冷却换钥与主备线路自动故障转移；
-   - **Claude Code CLI 净化后端（`--backend claude`）**：内置对官方 Claude Code 及中转 `CC` 分组的同等零污染剥离支持。
-2. **专为 Cursor / Cline / Roo Code / Agent 打造的工具桥接与防断流网关**：
-   - **`--tool-mode bridge`（默认开启）**：彻底清空底层 CLI 自带工具的同时，将上层 Cursor / Cline / LangChain 下发的 OpenAI `tools` 与 `tool_calls` 完美双向桥接；
-   - **5 秒级 SSE `: keep-alive` 保活心跳**：彻底攻克高推理档位（`effort=high/max`）深度思考超过 100 秒时被 Cloudflare Tunnel / 反代网关 `524` 掐断连接的顽疾。
-3. **专为学术实验与严谨 Benchmark 打造的 `strict-raw` 模式与 16 项抓包自证**：
-   - 内置 `codex-pure audit-payload`：在本机 `127.0.0.1` 启动回环抓包器并主动投毒测试，**用 16 项数学断言直接证明发往上游的 JSON 报文 0 污染**；
-   - 内置 `codex-pure batch`：支持大规模 JSONL 并发批跑、单条异常隔离不丢在途数据、原子 `fsync` 断点续跑。
-4. **零第三方依赖，跨平台开箱即用**：
-   - 100% Python 3.9+ 标准库实现（无需 `pip` 装任何外部包，甚至无需安装 Node.js / `npm`——`codex-pure install` 可直接用 Python 标准库拉取并做 SHA-256 校验安装锁定的 `codex-cli 0.149.1`）。
+### 准备
+- Python 3.9 或更新（只用标准库，不用装任何 pip 包）
+- 官方 Codex CLI，并且已经登录过：
+  ```bash
+  npm i -g @openai/codex   # 已经装过可以跳过
+  codex login              # 用你的 ChatGPT 账号登录，会生成 ~/.codex/auth.json
+  ```
 
----
-
-## 三、60 秒快速上手
-
+### 第 1 步：下载
 ```bash
 git clone https://github.com/csmar432/codex-pure.git
 cd codex-pure
-pip install -e .   # 可选：注册全局 `codex-pure` 命令（也可直接运行 `python3 -m codex_pure`）
-
-# 1. 自动下载并 SHA-256 校验安装离线基线版 codex-cli 0.149.1（若本机已装 codex 可跳过）
-codex-pure install
-
-# 2. 本机回环抓包自检（亲眼验证 16 项零系统提示词 / 零工具 / 零 $skill 泄漏断言全为 true！）
-codex-pure audit-payload
+pip install -e .          # 可选，装完可以直接用 codex-pure 命令；不装就用 python3 -m codex_pure
 ```
 
-### 启动本地 OpenAI 兼容网关（接入 Cursor / Cline / Roo Code / SDK）
+### 第 2 步：用你自己的账号做一次抓包自检（推荐）
+```bash
+codex-pure audit-payload --auth-source native-oauth
+```
+它会在本机 `127.0.0.1` 起一个假服务器，把 Codex 的请求截下来检查 16 项（工具是否为空、系统提示词是否一字不差、有没有 `AGENTS.md` / 技能 / 环境信息泄漏等）。**你的登录凭证只会发到本机这个假服务器，不会发到任何外部地址，这一步也不消耗额度。** 全部是 `true` 就说明当前机器上的 Codex 版本可以被净化干净。
 
-- **用官方 ChatGPT 订阅额度（`codex login`）**：
-  ```bash
-  codex-pure serve --auth-source native-oauth --model gpt-5.4 --effort high --port 18080
-  ```
-- **用任意中转站 `Codex` 分组密钥（单把或多把写入 `keys.txt`）**：
-  ```bash
-  codex-pure serve \
-    --auth-source relay \
-    --keys-file keys.txt \
-    --base-url https://你的中转站地址/v1 \
-    --model gpt-5.4 \
-    --effort high \
-    --port 18080
-  ```
-  > 详细接入 Cursor（含 `cloudflared` 隧道 + `--bridge-api-key` 鉴权配置）、Cline、Roo Code 的分步图文级命令见 👉 **[Cursor 与 Agent 保姆级接入指南](./docs/CURSOR_AND_AGENTS_ZH.md)**。
+### 第 3 步：启动本地服务
+```bash
+codex-pure serve --auth-source native-oauth --model gpt-5.6-terra --effort high
+```
+默认监听 `http://127.0.0.1:18080/v1`。模型名填你账号在 Codex 里能用的那些（在 `codex` 里输入 `/model` 可以看到）。
 
-### 在 Python 代码中作为纯净原生库直接调用
+### 第 4 步：接到工具里
 
+**Cline / Roo Code / Continue / OpenCode 等（请求从你本机发出）**
+- Provider：`OpenAI Compatible`
+- Base URL：`http://127.0.0.1:18080/v1`
+- API Key：随便填，例如 `local`
+- Model：`gpt-5.6-terra`（或你在第 3 步用的模型名）
+
+**Cursor（请求从 Cursor 的服务器发出，要多两步）**
+
+Cursor 的自定义 Base URL 是由 Cursor 云端去请求的，它访问不到你电脑上的 `127.0.0.1`。所以需要开一个隧道，并且**一定要加访问密码**，否则任何人拿到隧道地址都能用你的额度：
+
+```bash
+# 终端 1：带密码启动
+codex-pure serve --auth-source native-oauth --model gpt-5.6-terra --effort high --bridge-api-key 换成你自己的长随机密码
+
+# 终端 2：开一个免费的临时 HTTPS 隧道（需先安装 cloudflared）
+cloudflared tunnel --url http://127.0.0.1:18080
+```
+然后在 Cursor → Settings → Models：
+- 打开 **Override OpenAI Base URL**，填 `https://隧道给你的地址.trycloudflare.com/v1`
+- **OpenAI API Key** 填上面那个密码
+- 添加模型名 `gpt-5.6-terra`
+
+推理时间长也不会断：codex-pure 每 5 秒发一个心跳，避开 Cloudflare 的 100 秒超时。
+
+---
+
+## 三、其他用法（简要）
+
+**用中转站的 Codex 分组 key（不是自己账号）**：把 key 写进 `keys.txt`（每行一个，可以放多个，会自动并发和轮换）：
+```bash
+codex-pure serve --keys-file keys.txt --base-url https://你的中转地址/v1 --model 中转支持的模型名
+```
+
+**Claude Code（官方登录或中转 CC 分组）**：加 `--backend claude`，原理相同。
+
+**在 Python 里直接调用**（适合跑实验、批量任务）：
 ```python
 from codex_pure import CodexPureClient
 
-client = CodexPureClient(
-    keys_file="keys.txt",                      # 或传 auth_source="native-oauth" 使用官方登录态
-    base_url="https://你的中转站地址/v1",
-    model="gpt-5.4",
-    reasoning_effort="high",
-)
-
-# 1. 带自定义 system 的纯净调用（逐字节原样发送，返回真实计费 Token 明细）
-res = client.ask_full(user="17 * 23 = ?", system="只输出最终整数，不要任何解释。")
-print(res.text, res.usage)
-
-# 2. 真正零自然语言词汇污染的“无系统提示词”调用（底层采用零宽字符 \u200b 绕过 CLI 非空限制，零语种偏置）
-ans = client.ask("用一句话解释纳什均衡。")
-
-# 3. 多密钥池满速并发批处理
-results = client.map_parallel(
-    [{"user": f"计算 {i} 的平方", "system": "只输出数字"} for i in range(20)],
-    max_workers=10,
-)
+client = CodexPureClient(auth_source="native-oauth", model="gpt-5.6-terra", reasoning_effort="high")
+res = client.ask_full(user="17 * 23 = ?", system="只输出数字。")
+print(res.text, res.usage)   # usage 是上游真实计费的 token 数
 ```
 
----
-
-## 四、深度技术文档
-
-- 📘 **[CLI 渠道 8 大隐式污染源解剖与原生 API 净化白皮书（中文）](./docs/METHODOLOGY_ZH.md)**（涵盖 Codex CLI `0.149.1` / `0.160+`、Claude Code CLI 等通用配置模板，可直接照方抓药改造你自己的项目）
-- 🛠️ **[将净化后的 Codex / CLI 额度接入 Cursor、Cline、Roo Code 指南](./docs/CURSOR_AND_AGENTS_ZH.md)**
-- 📗 **[8-Layer CLI Purification Specification (English)](./docs/METHODOLOGY.md)**
+**批量跑 JSONL**：`codex-pure batch --input tasks.jsonl --output results.jsonl`（单条失败不影响其他，中断后重跑会自动续上）。
 
 ---
 
-## 五、开源协议
+## 四、常见问题
 
-本项目基于 [MIT License](./LICENSE) 开源，欢迎提 Issue、PR 或分享给深受 CLI 渠道提示词污染困扰的开发者与科研同行！
+**会不会把我的登录凭证/密钥传出去？**
+不会。凭证只在你本机使用：每次调用时把 `~/.codex/auth.json` 复制到一个临时隔离目录给 Codex 用，用完删除。Codex 自动刷新了 token 的话，会写回你原来的 `~/.codex/auth.json`（写之前会检查是合法 JSON）。仓库里也不包含任何密钥，`keys.txt`、`auth.json` 都在 `.gitignore` 里。
+
+**为什么默认只开 1 路并发？**
+账号登录用的 refresh token 可能是一次性的。多路同时刷新 token 有可能互相顶掉，导致需要重新 `codex login`。如果你确定要更高并发，可以加 `--oauth-lanes 2`，风险自负。中转站 key 模式没有这个问题，key 有几个就开几路。
+
+**支持哪些 Codex 版本？**
+实测过 `0.149.1` 和 `0.154`。新版本可能会新增默认开启的功能，所以**升级 Codex 之后请重新跑一次第 2 步的自检**。如果某项变成 `false`，说明新版本加了新的注入，欢迎提 issue。
+`codex-pure install` 可以下载并校验一个固定的 `0.149.1`（不需要 Node/npm），适合想锁版本的人。
+
+**`temperature`、`max_tokens` 这些参数有用吗？**
+没有。Codex 走的推理接口不支持这些参数，codex-pure 会忽略它们，并在响应头 `X-Codex-Pure-Ignored-Params` 里告诉你忽略了哪些。也不支持图片输入和 `logprobs`（会直接报 400，不会悄悄丢掉）。
+
+**这样用合规吗？**
+用量会计入你的 Codex 额度和速率限制，和你直接用 Codex CLI 一样。具体能否用于第三方工具，请以你的订阅条款为准。这个项目只负责把请求弄干净，不绕过任何限制。
+
+---
+
+## 五、原理
+
+想自己动手改，或者想把同样的方法用到别的 CLI 渠道上，看这两篇：
+- [9 类隐式注入逐层解剖与关闭方法（中文）](./docs/METHODOLOGY_ZH.md)
+- [Cursor / Cline / Agent 接入细节（中文）](./docs/CURSOR_AND_AGENTS_ZH.md)
+
+MIT License。
