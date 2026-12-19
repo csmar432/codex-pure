@@ -1,0 +1,17 @@
+# Never commit real API keys, auth tokens, or runtime state
+keys.txt
+*keys*.txt
+!keys.example.txt
+*auth.json
+*config.toml
+*.key
+*.lock
+*.errors.jsonl
+.codex-*
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.DS_Store

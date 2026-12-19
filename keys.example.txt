@@ -1,0 +1,8 @@
+# Put one API key per line (UTF-8). Copy this file to `keys.txt` (git-ignored).
+# Works with any Codex-compatible relay channel or official OpenAI API keys.
+# Concurrency automatically scales with the number of keys (e.g., 10 keys = 10 isolated lanes).
+# If you use official ChatGPT Plus/Pro/Team OAuth (`codex login`), you do NOT need a keys.txt file:
+# simply run with `--auth-source native-oauth`.
+
+sk-replace-with-your-key-01
+# sk-replace-with-your-key-02

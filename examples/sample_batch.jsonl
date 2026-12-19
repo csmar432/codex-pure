@@ -1,0 +1,2 @@
+{"id": "sample_1", "system": "Output ONLY a JSON object: {\"answer\": <int>}.", "user": "19 + 23 = ?"}
+{"id": "sample_2", "system": "", "user": "Reply with the exact two uppercase letters: OK"}

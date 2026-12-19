@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codex-pure"
+version = "1.0.0"
+description = "Purify Codex CLI & CLI-bound LLM channels into a 100% zero-pollution native OpenAI-compatible API for Cursor, Coding Agents, SDKs, and Scientific Research."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+authors = [
+  {name = "codex-pure contributors"}
+]
+keywords = [
+  "codex",
+  "openai",
+  "cursor",
+  "cline",
+  "roo-code",
+  "claude-code",
+  "llm-proxy",
+  "responses-api",
+  "system-prompt",
+  "benchmark",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = []
+
+[project.scripts]
+codex-pure = "codex_pure.core:main"
+
+[tool.setuptools.packages.find]
+include = ["codex_pure*"]
